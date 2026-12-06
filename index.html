@@ -1,0 +1,663 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <title>3D Steal a Brainrot - Detaylı Sürüm</title>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: #1a1a2e;
+            user-select: none;
+        }
+        #ui {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            color: white;
+            background: rgba(15, 15, 30, 0.8);
+            padding: 15px 25px;
+            border-radius: 12px;
+            border: 2px solid #00ffcc;
+            box-shadow: 0 0 20px rgba(0, 255, 204, 0.3);
+            pointer-events: none;
+        }
+        #ui h1 {
+            margin: 0 0 10px 0;
+            font-size: 20px;
+            color: #00ffcc;
+            letter-spacing: 1px;
+        }
+        #ui p {
+            margin: 6px 0;
+            font-size: 16px;
+        }
+        #prompt {
+            position: absolute;
+            bottom: 40px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: linear-gradient(45deg, #ffd700, #ffae00);
+            color: #000;
+            padding: 14px 28px;
+            border-radius: 10px;
+            font-weight: bold;
+            font-size: 18px;
+            display: none;
+            box-shadow: 0 5px 20px rgba(0,0,0,0.6);
+            border: 2px solid #fff;
+        }
+        #controls {
+            position: absolute;
+            bottom: 20px;
+            right: 20px;
+            color: rgba(255,255,255,0.85);
+            background: rgba(0, 0, 0, 0.5);
+            padding: 10px 15px;
+            border-radius: 8px;
+            font-size: 13px;
+            text-align: right;
+            pointer-events: none;
+        }
+    </style>
+</head>
+<body>
+
+<div id="ui">
+    <h1>🧠 STEAL A BRAINROT 3D</h1>
+    <p>💰 Para: <span id="money">100</span>$</p>
+    <p>📈 Gelir: +<span id="income">0</span>$/sn</p>
+    <p>🎒 Taşınan: <span id="carrying">Yok</span></p>
+</div>
+
+<div id="prompt">[E] Etkileşime Geç</div>
+
+<div id="controls">
+    <b>WASD / Yön Tuşları:</b> Hareket Et<br>
+    <b>E Tuşu:</b> Satın Al / Çal / Üsse Yerleştir<br>
+    <b>Fare Sol Tık + Sürükle:</b> Kamerayı Döndür
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+
+<script>
+    // --- OYUN DEĞİŞKENLERİ ---
+    let money = 100;
+    let incomePerSec = 0;
+    let carriedUnit = null; // { typeIndex, mesh }
+    let actionTarget = null;
+    let clock = new THREE.Clock();
+
+    const UNIT_TYPES = [
+        { name: "Skibidi Toilet", cost: 50, income: 12 },
+        { name: "Sigma GigaChad", cost: 150, income: 40 },
+        { name: "Şirin Kedi (Smurf Cat)", cost: 400, income: 110 },
+        { name: "Altın Rizz İdolü", cost: 1000, income: 320 }
+    ];
+
+    // --- SAHNE VE KAMERA ---
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x74b9ff);
+    scene.fog = new THREE.Fog(0x74b9ff, 35, 95);
+
+    const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 1000);
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    document.body.appendChild(renderer.domElement);
+
+    // Işıklar
+    const ambientLight = new THREE.AmbientLight(0xffffff, 0.65);
+    scene.add(ambientLight);
+
+    const dirLight = new THREE.DirectionalLight(0xffffff, 0.9);
+    dirLight.position.set(25, 45, 25);
+    dirLight.castShadow = true;
+    dirLight.shadow.mapSize.width = 2048;
+    dirLight.shadow.mapSize.height = 2048;
+    scene.add(dirLight);
+
+    // Zemin
+    const ground = new THREE.Mesh(
+        new THREE.PlaneGeometry(110, 110),
+        new THREE.MeshStandardMaterial({ color: 0x2ecc71, roughness: 0.8 })
+    );
+    ground.rotation.x = -Math.PI / 2;
+    ground.receiveShadow = true;
+    scene.add(ground);
+
+    // Ortadaki Yürüyen Bant
+    const belt = new THREE.Mesh(
+        new THREE.BoxGeometry(6.5, 0.4, 54),
+        new THREE.MeshStandardMaterial({ color: 0x2d3436, roughness: 0.5 })
+    );
+    belt.position.set(0, 0.2, 0);
+    belt.receiveShadow = true;
+    scene.add(belt);
+
+    // Bant Kenar Çizgileri
+    const stripeMat = new THREE.MeshStandardMaterial({ color: 0xfdcb6e });
+    const leftStripe = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.45, 54), stripeMat);
+    leftStripe.position.set(-3.1, 0.2, 0);
+    scene.add(leftStripe);
+
+    const rightStripe = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.45, 54), stripeMat);
+    rightStripe.position.set(3.1, 0.2, 0);
+    scene.add(rightStripe);
+
+    // --- DETAYLI 3D BRAINROT KARAKTER MODELLERİ ---
+    function createDetailedBrainrot(typeIndex) {
+        const group = new THREE.Group();
+
+        if (typeIndex === 0) {
+            // 1. SKIBIDI TOILET
+            const whiteMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.2 });
+            const skinMat = new THREE.MeshStandardMaterial({ color: 0xffcc99 });
+            const blackMat = new THREE.MeshStandardMaterial({ color: 0x111111 });
+
+            // Klozet Alt Gövde
+            const base = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.45, 0.7, 16), whiteMat);
+            base.position.y = 0.35;
+            base.castShadow = true;
+            group.add(base);
+
+            // Klozet Haznesi
+            const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.8, 0.65, 0.6, 16), whiteMat);
+            bowl.position.y = 0.9;
+            bowl.castShadow = true;
+            group.add(bowl);
+
+            // Su Tankı (Sifon)
+            const tank = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.1, 0.45), whiteMat);
+            tank.position.set(0, 1.35, -0.55);
+            tank.castShadow = true;
+            group.add(tank);
+
+            // İçinden Çıkan Kafa
+            const headGroup = new THREE.Group();
+            headGroup.position.set(0, 1.45, 0.1);
+            
+            const head = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.85, 0.75), skinMat);
+            head.castShadow = true;
+            headGroup.add(head);
+
+            // Gözler
+            const eyeL = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.12, 0.1), blackMat);
+            eyeL.position.set(-0.18, 0.15, 0.38);
+            const eyeR = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.12, 0.1), blackMat);
+            eyeR.position.set(0.18, 0.15, 0.38);
+            headGroup.add(eyeL, eyeR);
+
+            // Ağız
+            const mouth = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.18, 0.1), new THREE.MeshStandardMaterial({ color: 0xd63031 }));
+            mouth.position.set(0, -0.18, 0.38);
+            headGroup.add(mouth);
+
+            group.add(headGroup);
+            group.userData.animPart = headGroup;
+
+        } else if (typeIndex === 1) {
+            // 2. SIGMA GIGACHAD
+            const suitMat = new THREE.MeshStandardMaterial({ color: 0x2d3436 });
+            const skinMat = new THREE.MeshStandardMaterial({ color: 0xe0ac69 });
+            const glassMat = new THREE.MeshStandardMaterial({ color: 0x000000, metalness: 0.8, roughness: 0.1 });
+
+            // Geniş Kaslı Gövde
+            const torso = new THREE.Mesh(new THREE.BoxGeometry(1.4, 1.3, 0.7), suitMat);
+            torso.position.y = 0.65;
+            torso.castShadow = true;
+            group.add(torso);
+
+            // Keskin Çeneli Kafa
+            const head = new THREE.Mesh(new THREE.BoxGeometry(0.85, 1.05, 0.85), skinMat);
+            head.position.y = 1.85;
+            head.castShadow = true;
+            group.add(head);
+
+            // GigaChad Çene Çıkıntısı
+            const jaw = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.35, 0.92), skinMat);
+            jaw.position.set(0, 1.5, 0.08);
+            group.add(jaw);
+
+            // Saçlar
+            const hair = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.3, 0.9), new THREE.MeshStandardMaterial({ color: 0x1e272e }));
+            hair.position.set(0, 2.45, 0);
+            group.add(hair);
+
+            // Sigma Güneş Gözlüğü
+            const glasses = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.25, 0.15), glassMat);
+            glasses.position.set(0, 1.95, 0.43);
+            group.add(glasses);
+
+        } else if (typeIndex === 2) {
+            // 3. ŞİRİN KEDİ (SMURF CAT - WE LIVE WE LOVE WE LIE)
+            const blueMat = new THREE.MeshStandardMaterial({ color: 0x0984e3 });
+            const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf5f6fa });
+            const stickMat = new THREE.MeshStandardMaterial({ color: 0x8c7ae6 });
+
+            // Kedi Gövdesi
+            const body = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.55, 1.0, 16), blueMat);
+            body.position.y = 0.5;
+            body.castShadow = true;
+            group.add(body);
+
+            // Kedi Kafası
+            const head = new THREE.Mesh(new THREE.SphereGeometry(0.55, 16, 16), blueMat);
+            head.position.y = 1.3;
+            head.castShadow = true;
+            group.add(head);
+
+            // Mantar Şapkası
+            const hat = new THREE.Mesh(new THREE.SphereGeometry(0.85, 16, 12, 0, Math.PI * 2, 0, Math.PI / 2), whiteMat);
+            hat.position.y = 1.55;
+            hat.castShadow = true;
+            group.add(hat);
+
+            // Büyük Kedi Gözleri
+            const eyeGeo = new THREE.SphereGeometry(0.12, 12, 12);
+            const eyeMat = new THREE.MeshStandardMaterial({ color: 0x111111 });
+            const eyeL = new THREE.Mesh(eyeGeo, eyeMat);
+            eyeL.position.set(-0.2, 1.3, 0.48);
+            const eyeR = new THREE.Mesh(eyeGeo, eyeMat);
+            eyeR.position.set(0.2, 1.3, 0.48);
+            group.add(eyeL, eyeR);
+
+            // Elindeki Sopa
+            const stick = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 1.8, 8), new THREE.MeshStandardMaterial({ color: 0x6ab04c }));
+            stick.position.set(0.7, 0.9, 0.2);
+            stick.rotation.z = -0.2;
+            group.add(stick);
+
+        } else {
+            // 4. ALTIN RIZZ İDOLÜ (MEWING MASTER)
+            const goldMat = new THREE.MeshStandardMaterial({ color: 0xffd700, metalness: 0.7, roughness: 0.2 });
+            const neonMat = new THREE.MeshStandardMaterial({ color: 0x00ffcc, emissive: 0x00ffcc, emissiveIntensity: 0.6 });
+
+            // Kaide
+            const pedestal = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.85, 0.4, 8), new THREE.MeshStandardMaterial({ color: 0x2f3640 }));
+            pedestal.position.y = 0.2;
+            group.add(pedestal);
+
+            // Havada Süzülen Altın Kristal Kafa
+            const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.75), goldMat);
+            core.position.y = 1.5;
+            core.castShadow = true;
+            group.add(core);
+
+            // Etrafında Dönen Neon Enerji Halkası
+            const ring = new THREE.Mesh(new THREE.TorusGeometry(1.05, 0.08, 12, 32), neonMat);
+            ring.position.y = 1.5;
+            ring.rotation.x = Math.PI / 3;
+            group.add(ring);
+
+            group.userData.animPart = ring;
+            group.userData.floatPart = core;
+        }
+
+        return group;
+    }
+
+    // --- ÜSLER (BASES) ---
+    function createBase(x, z, color, isPlayer) {
+        const group = new THREE.Group();
+        group.position.set(x, 0.1, z);
+
+        const pad = new THREE.Mesh(
+            new THREE.BoxGeometry(13, 0.25, 13),
+            new THREE.MeshStandardMaterial({ color: color })
+        );
+        pad.receiveShadow = true;
+        group.add(pad);
+
+        // Üs Çerçevesi
+        const wallMat = new THREE.MeshStandardMaterial({ color: 0xffffff, transparent: true, opacity: 0.35 });
+        const backWall = new THREE.Mesh(new THREE.BoxGeometry(13, 1.5, 0.4), wallMat);
+        backWall.position.set(0, 0.8, isPlayer ? 0 : 0);
+        backWall.position.x = isPlayer ? -6.3 : 6.3;
+        backWall.rotation.y = Math.PI / 2;
+        group.add(backWall);
+
+        // 4 Adet Yerleştirme Slotu
+        const slots = [];
+        const offsets = [[-3.2, -3.2], [3.2, -3.2], [-3.2, 3.2], [3.2, 3.2]];
+        offsets.forEach(off => {
+            const slot = new THREE.Mesh(
+                new THREE.CylinderGeometry(1.4, 1.4, 0.3, 20),
+                new THREE.MeshStandardMaterial({ color: 0xffffff, transparent: true, opacity: 0.6 })
+            );
+            slot.position.set(off[0], 0.2, off[1]);
+            group.add(slot);
+            slots.push({
+                mesh: slot,
+                worldPos: new THREE.Vector3(x + off[0], 0.35, z + off[1]),
+                unit: null
+            });
+        });
+
+        scene.add(group);
+        return { group, x, z, isPlayer, slots };
+    }
+
+    const playerBase = createBase(-17, 0, 0x00cec9, true);
+    const enemyBase1 = createBase(17, -13, 0xff7675, false);
+    const enemyBase2 = createBase(17, 13, 0xfab1a0, false);
+    const enemyBases = [enemyBase1, enemyBase2];
+
+    // Düşman Üslerine Başlangıç Birimleri Koy
+    function spawnUnitInSlot(base, typeIndex) {
+        const emptySlot = base.slots.find(s => s.unit === null);
+        if (emptySlot) {
+            const mesh = createDetailedBrainrot(typeIndex);
+            mesh.position.copy(emptySlot.worldPos);
+            mesh.rotation.y = base.isPlayer ? Math.PI / 2 : -Math.PI / 2;
+            scene.add(mesh);
+            emptySlot.unit = { typeIndex, mesh };
+        }
+    }
+
+    spawnUnitInSlot(enemyBase1, 1); // Sigma GigaChad
+    spawnUnitInSlot(enemyBase1, 0); // Skibidi Toilet
+    spawnUnitInSlot(enemyBase2, 2); // Şirin Kedi
+
+    // --- OYUNCU KARAKTERİ ---
+    const playerGroup = new THREE.Group();
+    
+    const torso = new THREE.Mesh(
+        new THREE.BoxGeometry(1.2, 1.6, 0.7),
+        new THREE.MeshStandardMaterial({ color: 0x0984e3 })
+    );
+    torso.position.y = 1.4;
+    torso.castShadow = true;
+    playerGroup.add(torso);
+
+    const head = new THREE.Mesh(
+        new THREE.BoxGeometry(0.95, 0.95, 0.95),
+        new THREE.MeshStandardMaterial({ color: 0xffeaa7 })
+    );
+    head.position.y = 2.75;
+    head.castShadow = true;
+    playerGroup.add(head);
+
+    // Oyuncu Gözleri
+    const pEyeL = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.15, 0.1), new THREE.MeshStandardMaterial({ color: 0x000000 }));
+    pEyeL.position.set(-0.2, 2.8, 0.48);
+    const pEyeR = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.15, 0.1), new THREE.MeshStandardMaterial({ color: 0x000000 }));
+    pEyeR.position.set(0.2, 2.8, 0.48);
+    playerGroup.add(pEyeL, pEyeR);
+
+    playerGroup.position.set(-17, 0, 0);
+    scene.add(playerGroup);
+
+    // --- BANT ÜZERİNDEKİ BİRİMLER ---
+    const beltUnits = [];
+    let spawnTimer = 0;
+
+    function spawnBeltUnit() {
+        const rand = Math.random();
+        let typeIndex = 0;
+        if (rand > 0.88) typeIndex = 3;
+        else if (rand > 0.68) typeIndex = 2;
+        else if (rand > 0.38) typeIndex = 1;
+
+        const mesh = createDetailedBrainrot(typeIndex);
+        mesh.position.set(0, 0.4, -25);
+        scene.add(mesh);
+        beltUnits.push({ typeIndex, mesh });
+    }
+
+    // Düşman üslerinin zamanla yeni birim üretmesi
+    setInterval(() => {
+        enemyBases.forEach(base => {
+            const emptyCount = base.slots.filter(s => s.unit === null).length;
+            if (emptyCount > 1 && Math.random() < 0.4) {
+                const randType = Math.floor(Math.random() * 3);
+                spawnUnitInSlot(base, randType);
+            }
+        });
+    }, 8000);
+
+    // --- KONTROLLER VE KAMERA ---
+    const keys = {};
+    let cameraAngle = Math.PI / 2;
+    let isDragging = false;
+    let prevMouseX = 0;
+
+    window.addEventListener('keydown', e => {
+        keys[e.code] = true;
+        if (e.code === 'KeyE') handleAction();
+    });
+    window.addEventListener('keyup', e => keys[e.code] = false);
+
+    window.addEventListener('mousedown', e => {
+        isDragging = true;
+        prevMouseX = e.clientX;
+    });
+    window.addEventListener('mouseup', () => isDragging = false);
+    window.addEventListener('mousemove', e => {
+        if (isDragging) {
+            const deltaX = e.clientX - prevMouseX;
+            cameraAngle -= deltaX * 0.007;
+            prevMouseX = e.clientX;
+        }
+    });
+
+    // --- ETKİLEŞİM MANTIĞI (SATIN AL / ÇAL / YERLEŞTİR) ---
+    function handleAction() {
+        if (!actionTarget) return;
+
+        if (actionTarget.type === 'buy' && !carriedUnit) {
+            const item = actionTarget.data;
+            const unitInfo = UNIT_TYPES[item.typeIndex];
+            if (money >= unitInfo.cost) {
+                money -= unitInfo.cost;
+                // Banddan kaldırıp oyuncunun kafasının üstüne koy
+                const idx = beltUnits.indexOf(item);
+                if (idx > -1) beltUnits.splice(idx, 1);
+
+                carriedUnit = { typeIndex: item.typeIndex, mesh: item.mesh };
+                attachUnitToPlayer(carriedUnit.mesh);
+                updateUI();
+            }
+        } else if (actionTarget.type === 'steal' && !carriedUnit) {
+            const slot = actionTarget.data;
+            if (slot.unit) {
+                carriedUnit = slot.unit;
+                slot.unit = null;
+                attachUnitToPlayer(carriedUnit.mesh);
+                updateUI();
+            }
+        } else if (actionTarget.type === 'drop' && carriedUnit) {
+            const slot = actionTarget.data;
+            if (!slot.unit) {
+                // Oyuncudan ayırıp slota yerleştir
+                playerGroup.remove(carriedUnit.mesh);
+                scene.add(carriedUnit.mesh);
+                carriedUnit.mesh.scale.set(1, 1, 1);
+                carriedUnit.mesh.position.copy(slot.worldPos);
+                carriedUnit.mesh.rotation.y = Math.PI / 2;
+
+                slot.unit = carriedUnit;
+                carriedUnit = null;
+                recalculateIncome();
+                updateUI();
+            }
+        }
+    }
+
+    function attachUnitToPlayer(mesh) {
+        scene.remove(mesh);
+        playerGroup.add(mesh);
+        mesh.scale.set(0.75, 0.75, 0.75);
+        mesh.position.set(0, 3.5, 0);
+        mesh.rotation.set(0, 0, 0);
+    }
+
+    function recalculateIncome() {
+        let total = 0;
+        playerBase.slots.forEach(s => {
+            if (s.unit) total += UNIT_TYPES[s.unit.typeIndex].income;
+        });
+        incomePerSec = total;
+    }
+
+    function updateUI() {
+        document.getElementById('money').innerText = Math.floor(money);
+        document.getElementById('income').innerText = incomePerSec;
+        document.getElementById('carrying').innerText = carriedUnit ? UNIT_TYPES[carriedUnit.typeIndex].name : "Yok";
+    }
+
+    // Saniyelik Pasif Gelir
+    setInterval(() => {
+        if (incomePerSec > 0) {
+            money += incomePerSec;
+            updateUI();
+        }
+    }, 1000);
+
+    // --- ANİMASYON VE OYUN DÖNGÜSÜ ---
+    function animateBrainrotModels(elapsedTime, list) {
+        list.forEach(u => {
+            if (!u || !u.mesh) return;
+            if (u.typeIndex === 0 && u.mesh.userData.animPart) {
+                // Skibidi kafa sallama
+                u.mesh.userData.animPart.rotation.z = Math.sin(elapsedTime * 10) * 0.25;
+                u.mesh.userData.animPart.position.y = 1.45 + Math.abs(Math.sin(elapsedTime * 8)) * 0.12;
+            } else if (u.typeIndex === 3 && u.mesh.userData.animPart) {
+                // Altın Rizz halkası dönmesi ve kristalin süzülmesi
+                u.mesh.userData.animPart.rotation.z = elapsedTime * 2;
+                u.mesh.userData.floatPart.rotation.y = elapsedTime * 1.5;
+                u.mesh.userData.floatPart.position.y = 1.5 + Math.sin(elapsedTime * 3) * 0.15;
+            }
+        });
+    }
+
+    function animate() {
+        requestAnimationFrame(animate);
+        const delta = clock.getDelta();
+        const elapsedTime = clock.getElapsedTime();
+
+        // Oyuncu Hareketi
+        const speed = 14 * delta;
+        let moveX = 0;
+        let moveZ = 0;
+
+        if (keys['KeyW'] || keys['ArrowUp']) moveZ -= 1;
+        if (keys['KeyS'] || keys['ArrowDown']) moveZ += 1;
+        if (keys['KeyA'] || keys['ArrowLeft']) moveX -= 1;
+        if (keys['KeyD'] || keys['ArrowRight']) moveX += 1;
+
+        if (moveX !== 0 || moveZ !== 0) {
+            const forward = new THREE.Vector3(-Math.sin(cameraAngle), 0, -Math.cos(cameraAngle));
+            const right = new THREE.Vector3(Math.cos(cameraAngle), 0, -Math.sin(cameraAngle));
+
+            const moveDir = new THREE.Vector3()
+                .addScaledVector(forward, -moveZ)
+                .addScaledVector(right, moveX)
+                .normalize();
+
+            playerGroup.position.addScaledVector(moveDir, speed);
+            playerGroup.position.x = Math.max(-28, Math.min(28, playerGroup.position.x));
+            playerGroup.position.z = Math.max(-28, Math.min(28, playerGroup.position.z));
+
+            // Karakterin baktığı yönü çevir
+            const targetRot = Math.atan2(moveDir.x, moveDir.z);
+            playerGroup.rotation.y = targetRot;
+        }
+
+        // Bantta Yeni Birim Doğurma ve Hareket Ettirme
+        spawnTimer += delta;
+        if (spawnTimer > 3.2) {
+            spawnBeltUnit();
+            spawnTimer = 0;
+        }
+
+        for (let i = beltUnits.length - 1; i >= 0; i--) {
+            const u = beltUnits[i];
+            u.mesh.position.z += 4.5 * delta;
+            if (u.mesh.position.z > 26) {
+                scene.remove(u.mesh);
+                beltUnits.splice(i, 1);
+            }
+        }
+
+        // Tüm Brainrot Modellerini Canlandır
+        const allUnits = [
+            ...beltUnits,
+            carriedUnit,
+            ...playerBase.slots.map(s => s.unit),
+            ...enemyBase1.slots.map(s => s.unit),
+            ...enemyBase2.slots.map(s => s.unit)
+        ];
+        animateBrainrotModels(elapsedTime, allUnits);
+
+        // Yakındaki Etkileşimleri Kontrol Et
+        actionTarget = null;
+        const promptEl = document.getElementById('prompt');
+        let closestDist = 4.2;
+
+        if (!carriedUnit) {
+            // 1. Banttan Satın Alma Kontrolü
+            beltUnits.forEach(u => {
+                const dist = playerGroup.position.distanceTo(u.mesh.position);
+                if (dist < closestDist) {
+                    closestDist = dist;
+                    actionTarget = { type: 'buy', data: u };
+                    const info = UNIT_TYPES[u.typeIndex];
+                    promptEl.innerText = `[E] Satın Al: ${info.name} (${info.cost}$)`;
+                }
+            });
+
+            // 2. Düşman Üssünden Çalma Kontrolü
+            enemyBases.forEach(base => {
+                base.slots.forEach(slot => {
+                    if (slot.unit) {
+                        const dist = playerGroup.position.distanceTo(slot.worldPos);
+                        if (dist < closestDist) {
+                            closestDist = dist;
+                            actionTarget = { type: 'steal', data: slot };
+                            const info = UNIT_TYPES[slot.unit.typeIndex];
+                            promptEl.innerText = `[E] ÇAL! (${info.name})`;
+                        }
+                    }
+                });
+            });
+        } else {
+            // 3. Kendi Üssüne Yerleştirme Kontrolü
+            playerBase.slots.forEach(slot => {
+                if (!slot.unit) {
+                    const dist = playerGroup.position.distanceTo(slot.worldPos);
+                    if (dist < closestDist) {
+                        closestDist = dist;
+                        actionTarget = { type: 'drop', data: slot };
+                        promptEl.innerText = `[E] Üsse Yerleştir (+${UNIT_TYPES[carriedUnit.typeIndex].income}$/sn)`;
+                    }
+                }
+            });
+        }
+
+        promptEl.style.display = actionTarget ? 'block' : 'none';
+
+        // Kamerayı Oyuncuya Odakla
+        const camDist = 14;
+        const camHeight = 10;
+        camera.position.x = playerGroup.position.x + Math.sin(cameraAngle) * camDist;
+        camera.position.z = playerGroup.position.z + Math.cos(cameraAngle) * camDist;
+        camera.position.y = playerGroup.position.y + camHeight;
+        camera.lookAt(playerGroup.position.x, playerGroup.position.y + 1.8, playerGroup.position.z);
+
+        renderer.render(scene, camera);
+    }
+
+    // Pencere Boyutu Değişimi
+    window.addEventListener('resize', () => {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    animate();
+</script>
+</body>
+</html>
